@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Calendário de rotinas</title>
-<meta name="claude:search" content="Calendário de 30 dias onde cada pessoa coloca as rotinas que devem rodar em cada dia, com horário e observação. Todos veem as rotinas de todos, mas cada um só edita as suas. Grade de dias em azul com um painel lateral para adicionar, editar e apagar rotinas, parecido com uma agenda mensal compartilhada.">
+<meta name="claude:search" content="Calendário de 30 dias onde cada pessoa coloca as rotinas que devem rodar em cada dia, com horário de início e fim e observação. Todos veem as rotinas de todos, mas cada um só edita as suas. Grade de dias em azul com um painel lateral para adicionar, editar e apagar rotinas, parecido com uma agenda mensal compartilhada.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -39,7 +39,7 @@ aside h2{margin:0 0 10px;font-size:26px;line-height:1.1;color:var(--azul)}
 :root[data-theme=dark] aside h2{color:#9cc3e6}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) aside h2{color:#9cc3e6}}
 #lista{list-style:none;margin:0 0 16px;padding:0;display:grid;gap:8px}
-#lista li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;padding:10px;border-radius:8px;background:var(--cel)}
+#lista li{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;padding:10px;border-radius:8px;background:var(--cel)}
 #lista li.vazio{display:block;color:var(--sub);background:none;padding:4px 0}
 #lista time{font-weight:700;font-size:15px}
 #lista strong{display:block;overflow-wrap:anywhere}
@@ -52,7 +52,9 @@ form h3{margin:0;font-size:17px}
 label{display:grid;gap:4px;font-size:14px;font-weight:600}
 input,select,textarea{font:16px Montserrat,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--linha);border-radius:8px;padding:10px;min-height:44px;width:100%}
 textarea{resize:vertical;min-height:64px}
-.lado{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px}
+.lado{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.erro{margin:0;color:#c0392b;font-size:14px;font-weight:600}
+#lista .ate{display:block;font-size:13px;font-weight:500;color:var(--sub)}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
 .ok{background:var(--azul);color:#fff;border:0;border-radius:8px;min-height:44px;padding:0 20px;font:600 15px Montserrat,sans-serif;cursor:pointer}
 .ok:disabled{opacity:.5;cursor:default}
@@ -80,10 +82,12 @@ textarea{resize:vertical;min-height:64px}
     <form id="form">
       <h3 id="tform">Nova rotina</h3>
       <label id="lnome" hidden>Seu nome<input id="nome" type="text" maxlength="40" autocomplete="name" placeholder="Aparece nas rotinas que você cadastrar"></label>
+      <label>Rotina<input id="titulo" type="text" maxlength="80" placeholder="Ex.: Conferir notas fiscais" required></label>
       <div class="lado">
-        <label>Horário<input id="hora" type="time"></label>
-        <label>Rotina<input id="titulo" type="text" maxlength="80" placeholder="Ex.: Conferir notas fiscais" required></label>
+        <label>Início<input id="hora" type="time"></label>
+        <label>Fim<input id="fim" type="time"></label>
       </div>
+      <p id="erro" class="erro" role="alert" hidden></p>
       <label>Observação<textarea id="obs" maxlength="300" placeholder="Opcional"></textarea></label>
       <label id="lrep">Repetir
         <select id="rep">
@@ -130,7 +134,7 @@ function grade(){
   for(let n=1;n<=30;n++){
     const its=doDia(n);
     h+=`<button class="dia${n===dia?' sel':''}${n===hoje?' hoje':''}" data-d="${n}" aria-label="Dia ${n}, ${its.length} rotinas"><b>${n}</b>`+
-      its.slice(0,3).map(i=>`<span class="chip${i.uid===me?' meu':''}">${esc(i.hora?i.hora+' ':'')}${esc(i.titulo)}</span>`).join('')+
+      its.slice(0,3).map(i=>`<span class="chip${i.uid===me?' meu':''}">${esc(i.hora?i.hora+(i.fim?'–'+i.fim:'')+' ':'')}${esc(i.titulo)}</span>`).join('')+
       (its.length>3?`<span class="mais">+${its.length-3} mais</span>`:'')+`</button>`;
   }
   $('#grid').innerHTML=h;
@@ -139,7 +143,7 @@ function grade(){
 function lista(){
   $('#tdia').textContent='Dia '+dia;
   const its=doDia(dia);
-  $('#lista').innerHTML=its.length?its.map(i=>`<li><time>${esc(i.hora||'—')}</time><div><strong>${esc(i.titulo)}</strong>${i.obs?`<p>${esc(i.obs)}</p>`:''}<small>${i.uid===me?'Você':esc(nomes[i.uid]||'Outra pessoa')}</small></div>`+
+  $('#lista').innerHTML=its.length?its.map(i=>`<li><time>${esc(i.hora||'—')}${i.fim?`<span class="ate">até ${esc(i.fim)}</span>`:''}</time><div><strong>${esc(i.titulo)}</strong>${i.obs?`<p>${esc(i.obs)}</p>`:''}<small>${i.uid===me?'Você':esc(nomes[i.uid]||'Outra pessoa')}</small></div>`+
     (i.uid===me?`<span class="acoes"><button type="button" data-ed="${esc(i.id)}">Editar</button><button type="button" data-rm="${esc(i.id)}">Apagar</button></span>`:'')+`</li>`).join('')
     :'<li class="vazio">Nenhuma rotina neste dia.</li>';
 }
@@ -152,14 +156,14 @@ function limparForm(){
   editando=null;
   const n=$('#nome').value;$('#form').reset();$('#nome').value=n;
   $('#tform').textContent='Nova rotina';$('#salvar').textContent='Adicionar';
-  $('#cancelar').hidden=true;$('#lrep').hidden=false;
+  $('#cancelar').hidden=true;$('#lrep').hidden=false;$('#erro').hidden=true;
 }
 
 // Guarda a lista inteira da pessoa num lugar só (Claude ou navegador)
 function backLista(gravar){
   const troca=l=>{docs[me]={itens:l};render();return gravar(l)};
   return {
-    add:its=>troca(meus().concat(its.map(i=>({id:i.id,dia:i.dia,hora:i.hora||'',titulo:i.titulo,obs:i.obs||''})))),
+    add:its=>troca(meus().concat(its.map(i=>({id:i.id,dia:i.dia,hora:i.hora||'',fim:i.fim||'',titulo:i.titulo,obs:i.obs||''})))),
     upd:(id,f)=>troca(meus().map(i=>i.id===id?{...i,...f}:i)),
     del:ids=>troca(meus().filter(i=>!ids.includes(i.id)))
   };
@@ -167,7 +171,7 @@ function backLista(gravar){
 
 // Uma rotina por documento no Firebase
 function backFirebase(F,fdb){
-  const dados=i=>({uid:me,autor:nome(),dia:i.dia,hora:i.hora||'',titulo:i.titulo,obs:i.obs||'',criado:F.serverTimestamp()});
+  const dados=i=>({uid:me,autor:nome(),dia:i.dia,hora:i.hora||'',fim:i.fim||'',titulo:i.titulo,obs:i.obs||'',criado:F.serverTimestamp()});
   return {
     add:its=>Promise.all(its.map(i=>F.setDoc(F.doc(fdb,'rotinas',i.id),dados(i)))),
     upd:(id,f)=>F.updateDoc(F.doc(fdb,'rotinas',id),{...f,autor:nome()}),
@@ -214,7 +218,7 @@ $('#lista').addEventListener('click',e=>{
   if(ed){
     const it=meus().find(i=>i.id===ed.dataset.ed);if(!it)return;
     editando=it.id;
-    $('#hora').value=it.hora||'';$('#titulo').value=it.titulo||'';$('#obs').value=it.obs||'';
+    $('#hora').value=it.hora||'';$('#fim').value=it.fim||'';$('#titulo').value=it.titulo||'';$('#obs').value=it.obs||'';
     $('#tform').textContent='Editar rotina';$('#salvar').textContent='Salvar';
     $('#cancelar').hidden=false;$('#lrep').hidden=true;$('#titulo').focus();
   }
@@ -226,15 +230,18 @@ $('#form').addEventListener('submit',e=>{
   e.preventDefault();
   if(!pronto)return;
   const titulo=$('#titulo').value.trim();if(!titulo)return;
-  const hora=$('#hora').value,obs=$('#obs').value.trim();
+  const hora=$('#hora').value,fim=$('#fim').value,obs=$('#obs').value.trim();
+  const erro=fim&&!hora?'Coloque também o horário de início.':(hora&&fim&&fim<=hora)?'O fim precisa ser depois do início.':'';
+  $('#erro').textContent=erro;$('#erro').hidden=!erro;
+  if(erro)return;
   if(!$('#lnome').hidden)gravarLocal(CNOME,$('#nome').value.trim());
   if(editando){
     const id=editando;
-    rodar(()=>back.upd(id,{titulo,hora,obs}),'Rotina atualizada.');
+    rodar(()=>back.upd(id,{titulo,hora,fim,obs}),'Rotina atualizada.');
   }else{
     const rep=$('#rep').value;
     const dias=rep==='todos'?Array.from({length:30},(_,k)=>k+1):rep==='7'?[0,7,14,21,28].map(k=>dia+k).filter(n=>n<=30):[dia];
-    const its=dias.map(d=>({id:novoId(),dia:d,hora,titulo,obs}));
+    const its=dias.map(d=>({id:novoId(),dia:d,hora,fim,titulo,obs}));
     if(its.length>1)rodar(()=>back.add(its),`Rotina colocada em ${its.length} dias.`,()=>back.del(its.map(i=>i.id)));
     else rodar(()=>back.add(its),'Rotina adicionada.');
   }
@@ -274,7 +281,7 @@ async function modoFirebase(){
     const nd={};
     snap.forEach(d=>{
       const x=d.data();if(!x||!x.uid)return;
-      (nd[x.uid]||(nd[x.uid]={itens:[]})).itens.push({id:d.id,dia:x.dia,hora:x.hora||'',titulo:x.titulo||'',obs:x.obs||''});
+      (nd[x.uid]||(nd[x.uid]={itens:[]})).itens.push({id:d.id,dia:x.dia,hora:x.hora||'',fim:x.fim||'',titulo:x.titulo||'',obs:x.obs||''});
       if(x.autor)nomes[x.uid]=x.autor;
     });
     docs=nd;
