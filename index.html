@@ -104,6 +104,7 @@ textarea{resize:vertical;min-height:64px}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let db=null,user=null,me=null,docs={},nomes={},pronto=false,carregou=false,filtro='todos',editando=null,fila=Promise.resolve();
+const CHAVE='calendario-rotinas';
 const hoje=Math.min(new Date().getDate(),30);
 let dia=hoje;
 const meus=()=>(docs[me]&&Array.isArray(docs[me].itens)?docs[me].itens:[]);
@@ -147,7 +148,8 @@ function limparForm(){
 
 function salvar(itens,msg,antes){
   docs[me]={itens};render();
-  fila=fila.then(()=>db.doc('rotinas/'+me).set({itens})).then(()=>{
+  const gravar=db?()=>db.doc('rotinas/'+me).set({itens}):()=>{localStorage.setItem(CHAVE,JSON.stringify(itens))};
+  fila=fila.then(gravar).then(()=>{
     if(antes){
       $('#st').innerHTML='';
       const s=document.createElement('span');s.textContent=msg+' ';
@@ -217,7 +219,13 @@ render();
 
 (async()=>{
   try{
-    if(!window.claude||!claude.use){st('Abra esta página no Claude para salvar rotinas.');return}
+    if(!window.claude||!claude.use){
+      me='local';
+      let itens=[];
+      try{itens=JSON.parse(localStorage.getItem(CHAVE)||'[]');if(!Array.isArray(itens))itens=[]}catch(e){}
+      docs={local:{itens}};pronto=true;$('#salvar').disabled=false;
+      st('As rotinas ficam salvas neste navegador.');render();return;
+    }
     db=await claude.use('db');user=await claude.use('user');
     if(!db||!user){st('Entre na sua conta do Claude para ver e salvar rotinas.');return}
     me=await user.id();
