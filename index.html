@@ -79,6 +79,7 @@ textarea{resize:vertical;min-height:64px}
     <ul id="lista"></ul>
     <form id="form">
       <h3 id="tform">Nova rotina</h3>
+      <label id="lnome" hidden>Seu nome<input id="nome" type="text" maxlength="40" autocomplete="name" placeholder="Aparece nas rotinas que você cadastrar"></label>
       <div class="lado">
         <label>Horário<input id="hora" type="time"></label>
         <label>Rotina<input id="titulo" type="text" maxlength="80" placeholder="Ex.: Conferir notas fiscais" required></label>
@@ -103,12 +104,17 @@ textarea{resize:vertical;min-height:64px}
 {
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let db=null,user=null,me=null,docs={},nomes={},pronto=false,carregou=false,filtro='todos',editando=null,fila=Promise.resolve();
-const CHAVE='calendario-rotinas';
+const CHAVE='calendario-rotinas',CNOME='calendario-rotinas-nome';
+const FB={apiKey:'AIzaSyBNQRHiErN6J7BtGwAagQUX57c7A_ckCB4',authDomain:'calendario-rotinas.firebaseapp.com',projectId:'calendario-rotinas',appId:'1:1039090142426:web:8123a60e1f3352a7c8a9e3'};
+let me=null,docs={},nomes={},pronto=false,carregou=false,filtro='todos',editando=null,fila=Promise.resolve(),user=null,back=null;
 const hoje=Math.min(new Date().getDate(),30);
 let dia=hoje;
+const novoId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const meus=()=>(docs[me]&&Array.isArray(docs[me].itens)?docs[me].itens:[]);
-const st=(t)=>{$('#st').textContent=t};
+const st=t=>{$('#st').textContent=t};
+const lerLocal=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const gravarLocal=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const nome=()=>$('#nome').value.trim()||'Sem nome';
 
 function doDia(n){
   const out=[];
@@ -140,21 +146,42 @@ function lista(){
 
 function render(){grade();lista()}
 
+function ativar(msg){pronto=true;$('#salvar').disabled=false;st(msg||'');render()}
+
 function limparForm(){
-  editando=null;$('#form').reset();
+  editando=null;
+  const n=$('#nome').value;$('#form').reset();$('#nome').value=n;
   $('#tform').textContent='Nova rotina';$('#salvar').textContent='Adicionar';
   $('#cancelar').hidden=true;$('#lrep').hidden=false;
 }
 
-function salvar(itens,msg,antes){
-  docs[me]={itens};render();
-  const gravar=db?()=>db.doc('rotinas/'+me).set({itens}):()=>{localStorage.setItem(CHAVE,JSON.stringify(itens))};
-  fila=fila.then(gravar).then(()=>{
-    if(antes){
+// Guarda a lista inteira da pessoa num lugar só (Claude ou navegador)
+function backLista(gravar){
+  const troca=l=>{docs[me]={itens:l};render();return gravar(l)};
+  return {
+    add:its=>troca(meus().concat(its.map(i=>({id:i.id,dia:i.dia,hora:i.hora||'',titulo:i.titulo,obs:i.obs||''})))),
+    upd:(id,f)=>troca(meus().map(i=>i.id===id?{...i,...f}:i)),
+    del:ids=>troca(meus().filter(i=>!ids.includes(i.id)))
+  };
+}
+
+// Uma rotina por documento no Firebase
+function backFirebase(F,fdb){
+  const dados=i=>({uid:me,autor:nome(),dia:i.dia,hora:i.hora||'',titulo:i.titulo,obs:i.obs||'',criado:F.serverTimestamp()});
+  return {
+    add:its=>Promise.all(its.map(i=>F.setDoc(F.doc(fdb,'rotinas',i.id),dados(i)))),
+    upd:(id,f)=>F.updateDoc(F.doc(fdb,'rotinas',id),{...f,autor:nome()}),
+    del:ids=>Promise.all(ids.map(id=>F.deleteDoc(F.doc(fdb,'rotinas',id))))
+  };
+}
+
+function rodar(acao,msg,desfazer){
+  fila=fila.then(acao).then(()=>{
+    if(desfazer){
       $('#st').innerHTML='';
       const s=document.createElement('span');s.textContent=msg+' ';
       const b=document.createElement('button');b.type='button';b.textContent='Desfazer';
-      b.addEventListener('click',()=>salvar(antes,'Desfeito.'));
+      b.addEventListener('click',()=>rodar(desfazer,'Desfeito.'));
       $('#st').append(s,b);
     }else st(msg);
   },()=>st('Não consegui salvar. Tente de novo.'));
@@ -181,8 +208,8 @@ document.querySelectorAll('.f').forEach(b=>b.addEventListener('click',()=>{
 $('#lista').addEventListener('click',e=>{
   const ed=e.target.closest('[data-ed]'),rm=e.target.closest('[data-rm]');
   if(rm&&pronto){
-    const antes=meus().slice();
-    salvar(antes.filter(i=>i.id!==rm.dataset.rm),'Rotina apagada.',antes);
+    const it=meus().find(i=>i.id===rm.dataset.rm);if(!it)return;
+    rodar(()=>back.del([it.id]),'Rotina apagada.',()=>back.add([it]));
   }
   if(ed){
     const it=meus().find(i=>i.id===ed.dataset.ed);if(!it)return;
@@ -200,47 +227,83 @@ $('#form').addEventListener('submit',e=>{
   if(!pronto)return;
   const titulo=$('#titulo').value.trim();if(!titulo)return;
   const hora=$('#hora').value,obs=$('#obs').value.trim();
-  const antes=meus().slice();
-  let itens=antes.slice(),msg;
+  if(!$('#lnome').hidden)gravarLocal(CNOME,$('#nome').value.trim());
   if(editando){
-    itens=itens.map(i=>i.id===editando?{...i,titulo,hora,obs}:i);msg='Rotina atualizada.';
+    const id=editando;
+    rodar(()=>back.upd(id,{titulo,hora,obs}),'Rotina atualizada.');
   }else{
     const rep=$('#rep').value;
     const dias=rep==='todos'?Array.from({length:30},(_,k)=>k+1):rep==='7'?[0,7,14,21,28].map(k=>dia+k).filter(n=>n<=30):[dia];
-    for(const d of dias)itens.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),dia:d,hora,titulo,obs});
-    msg=dias.length>1?`Rotina colocada em ${dias.length} dias.`:'Rotina adicionada.';
+    const its=dias.map(d=>({id:novoId(),dia:d,hora,titulo,obs}));
+    if(its.length>1)rodar(()=>back.add(its),`Rotina colocada em ${its.length} dias.`,()=>back.del(its.map(i=>i.id)));
+    else rodar(()=>back.add(its),'Rotina adicionada.');
   }
-  const varios=!editando&&itens.length-antes.length>1;
   limparForm();
-  salvar(itens,msg,varios?antes:null);
 });
 
 render();
 
+async function modoClaude(){
+  const db=await claude.use('db');user=await claude.use('user');
+  if(!db||!user){st('Entre na sua conta do Claude para ver e salvar rotinas.');return}
+  me=await user.id();
+  back=backLista(l=>db.doc('rotinas/'+me).set({itens:l}));
+  const t=setTimeout(()=>{if(!carregou)st('As rotinas estão demorando para carregar.')},10000);
+  db.collection('rotinas').onSnapshot(snap=>{
+    clearTimeout(t);carregou=true;
+    const nd={};
+    for(const d of snap.docs){const id=d.id||(d.ref&&d.ref.id);if(id)nd[id]=d.data()}
+    docs=nd;
+    if(!(snap.metadata&&snap.metadata.fromCache)&&!pronto)ativar('');
+    render();resolverNomes();
+  },()=>{clearTimeout(t);st('Não consegui carregar as rotinas.')});
+}
+
+async function modoFirebase(){
+  const B='https://www.gstatic.com/firebasejs/10.14.1/';
+  const [A,AU,F]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-auth.js'),import(B+'firebase-firestore.js')]);
+  const app=A.initializeApp(FB);
+  const cred=await AU.signInAnonymously(AU.getAuth(app));
+  me=cred.user.uid;
+  const fdb=F.getFirestore(app);
+  back=backFirebase(F,fdb);
+  $('#lnome').hidden=false;$('#nome').required=true;$('#nome').value=lerLocal(CNOME)||'';
+  const t=setTimeout(()=>{if(!carregou)st('As rotinas estão demorando para carregar.')},10000);
+  F.onSnapshot(F.collection(fdb,'rotinas'),snap=>{
+    clearTimeout(t);carregou=true;
+    const nd={};
+    snap.forEach(d=>{
+      const x=d.data();if(!x||!x.uid)return;
+      (nd[x.uid]||(nd[x.uid]={itens:[]})).itens.push({id:d.id,dia:x.dia,hora:x.hora||'',titulo:x.titulo||'',obs:x.obs||''});
+      if(x.autor)nomes[x.uid]=x.autor;
+    });
+    docs=nd;
+    if(!pronto)ativar('');else render();
+  },()=>{clearTimeout(t);st('Não consegui carregar as rotinas.')});
+  // Leva para o banco as rotinas que ficaram salvas só neste navegador
+  let velhas=[];
+  try{velhas=JSON.parse(lerLocal(CHAVE)||'[]')}catch(e){}
+  if(Array.isArray(velhas)&&velhas.length){
+    await back.add(velhas.filter(i=>i&&i.titulo&&i.dia>=1&&i.dia<=30).map(i=>({...i,id:novoId()})));
+    try{localStorage.removeItem(CHAVE)}catch(e){}
+  }
+}
+
+function modoLocal(){
+  me='local';
+  let itens=[];
+  try{itens=JSON.parse(lerLocal(CHAVE)||'[]');if(!Array.isArray(itens))itens=[]}catch(e){}
+  docs={local:{itens}};
+  back=backLista(l=>{localStorage.setItem(CHAVE,JSON.stringify(l))});
+  ativar('Sem conexão com o banco: as rotinas ficam salvas só neste navegador.');
+}
+
 (async()=>{
-  try{
-    if(!window.claude||!claude.use){
-      me='local';
-      let itens=[];
-      try{itens=JSON.parse(localStorage.getItem(CHAVE)||'[]');if(!Array.isArray(itens))itens=[]}catch(e){}
-      docs={local:{itens}};pronto=true;$('#salvar').disabled=false;
-      st('As rotinas ficam salvas neste navegador.');render();return;
-    }
-    db=await claude.use('db');user=await claude.use('user');
-    if(!db||!user){st('Entre na sua conta do Claude para ver e salvar rotinas.');return}
-    me=await user.id();
-    const t=setTimeout(()=>{if(!carregou)st('As rotinas estão demorando para carregar.')},10000);
-    db.collection('rotinas').onSnapshot(snap=>{
-      clearTimeout(t);carregou=true;
-      const nd={};
-      for(const d of snap.docs){const id=d.id||(d.ref&&d.ref.id);if(id)nd[id]=d.data()}
-      docs=nd;
-      if(!(snap.metadata&&snap.metadata.fromCache)){
-        if(!pronto){pronto=true;$('#salvar').disabled=false;st('')}
-      }
-      render();resolverNomes();
-    },()=>{clearTimeout(t);st('Não consegui carregar as rotinas.')});
-  }catch(e){st('Não consegui conectar. Recarregue a página.')}
+  if(window.claude&&claude.use){
+    try{await modoClaude()}catch(e){st('Não consegui conectar. Recarregue a página.')}
+    return;
+  }
+  try{await modoFirebase()}catch(e){console.error(e);if(!pronto)modoLocal()}
 })();
 }
 </script>
